@@ -1,0 +1,84 @@
+services:
+  redis-stack:
+    image: redis/redis-stack-server:7.4.0-v1
+    container_name: ai-gateway-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  jaeger:
+    image: jaegertracing/all-in-one:1.63.0
+    container_name: ai-gateway-jaeger
+    environment:
+      - COLLECTOR_OTLP_ENABLED=true
+    ports:
+      - "16686:16686" # Jaeger UI
+      - "4317:4317"   # OTLP gRPC
+      - "4318:4318"   # OTLP HTTP
+    restart: unless-stopped
+
+  gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ai-gateway-api
+    depends_on:
+      redis-stack:
+        condition: service_healthy
+      jaeger:
+        condition: service_started
+    ports:
+      - "8000:8000"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      - GATEWAY_HOST=0.0.0.0
+      - GATEWAY_PORT=8000
+      - GATEWAY_MOCK_MODE=${GATEWAY_MOCK_MODE:-true}
+      - REDIS_URL=redis://redis-stack:6379/0
+      - REDIS_ALLOW_IN_MEMORY_FALLBACK=false
+      - SQLITE_DB_PATH=/app/data/gateway_ledger.db
+      - OTEL_ENABLED=true
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4317
+    volumes:
+      - ./data:/app/data
+      - ./benchmarks:/app/benchmarks
+    restart: unless-stopped
+
+  dashboard:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ai-gateway-dashboard
+    depends_on:
+      gateway:
+        condition: service_healthy
+    command:
+      [
+        "streamlit",
+        "run",
+        "dashboard/app.py",
+        "--server.port=8501",
+        "--server.address=0.0.0.0",
+        "--server.headless=true",
+      ]
+    ports:
+      - "8501:8501"
+    environment:
+      - GATEWAY_URL=http://gateway:8000
+      - SQLITE_DB_PATH=/app/data/gateway_ledger.db
+    volumes:
+      - ./data:/app/data
+      - ./benchmarks:/app/benchmarks
+    restart: unless-stopped
+
+volumes:
+  redis_data:
