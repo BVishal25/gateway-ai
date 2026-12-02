@@ -211,7 +211,7 @@ sequenceDiagram
         API-->>C: 200 JSON + X-Gateway-* headers
     else stream == true
         API->>EX: start_stream() (eagerly pulls 1st chunk for fallback safety)
-        API-->>C: 200 text/event-stream (chunks yielded as SSE; finally: cache.store + ledger.record_async)
+        API-->>C: 200 text/event-stream (chunks yielded as SSE, finally: cache.store + ledger.record_async)
     end
 ```
 
